@@ -1,0 +1,26 @@
+{
+ "train_sessions": 252,
+ "train_msgs": 7036,
+ "test_sessions": 113,
+ "test_msgs": 3643,
+ "vocab": 4000,
+ "test_stream_bytes": 737374,
+ "dict_bytes": 112640,
+ "bits": {
+  "zstd+dict": 1493904,
+  "zstd_plain": 1487224,
+  "counting": 713866,
+  "organism_seeded": 736276,
+  "organism_newborn": 743595
+ },
+ "seconds": 12.0,
+ "bits_per_msg": {
+  "zstd+dict": 410.08,
+  "zstd_plain": 408.24,
+  "counting": 195.96,
+  "organism_seeded": 202.11,
+  "organism_newborn": 204.12
+ },
+ "primary_pass": true,
+ "secondary_organism_beats_counting": false
+}
