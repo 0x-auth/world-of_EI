@@ -1,0 +1,11 @@
+{
+ "mode": "dev",
+ "train_msgs": 7036,
+ "test_msgs": 3643,
+ "org_seeded_eta_1": 202.107,
+ "org_seeded_eta_0.3": 204.668,
+ "org_seeded_eta_0.1": 207.776,
+ "org_seeded_eta_0.03": 210.568,
+ "org_seeded_eta_0.01": 211.758,
+ "chosen_eta": 1
+}

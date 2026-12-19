@@ -1,0 +1,21 @@
+{
+ "mode": "test",
+ "train_msgs": 8207,
+ "test_msgs": 3336,
+ "eta": 1.0,
+ "bits": {
+  "organism_seeded": 555075,
+  "organism_newborn": 560923,
+  "counting": 538679,
+  "unigram_trained": 552521,
+  "unigram_newborn": 546977
+ },
+ "bits_per_msg": {
+  "organism_seeded": 166.39,
+  "organism_newborn": 168.14,
+  "counting": 161.47,
+  "unigram_trained": 165.62,
+  "unigram_newborn": 163.96
+ },
+ "pass_organism_beats_counting": false
+}
