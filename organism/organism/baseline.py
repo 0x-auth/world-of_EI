@@ -10,18 +10,29 @@ def live_with_baselines(chats, vocab, alpha=0.5, lams=(0.5, 0.7, 0.9), bin_size=
     All keep learning (predict first, then update). Returns org and a curve of bins of bin_size predictions."""
     idx = {w: i for i, w in enumerate(vocab)}; V = len(vocab)
     org = Organism(V)
+    two = Organism(V); G = np.zeros((V, V), np.float32)      # two senses: what was said (W) and what surprised it (G)
     S = np.zeros((V, V), np.float32); U = np.full(V, 0.5, np.float64)
-    keys = ["organism", "unigram"] + [f"counting_{l}" for l in lams]
+    keys = ["organism", "unigram", "two_senses"] + [f"counting_{l}" for l in lams]
     cur = dict.fromkeys(keys, 0.0); cn = 0; bins = []
     month = {}
     for c in chats:
-        ctx = np.zeros(V, np.float32)
+        ctx = np.zeros(V, np.float32); sur = np.zeros(V, np.float32)
         for t, _, text in c["msgs"]:
             ids = np.array(sorted(idx[w] for w in tokens(text) if w in idx), dtype=np.int64)
             if len(ids) == 0:
                 continue
+            us = None
             if ctx.any():
                 nz = np.flatnonzero(ctx); cv = ctx[nz]
+                # two senses: one softmax over b + W^T c + G^T s, both learn from the same error
+                sz = np.flatnonzero(sur); sv = sur[sz]
+                z = two.b + cv @ two.W[nz] + (sv @ G[sz] if len(sz) else 0); z = z - z.max()
+                p2 = np.exp(z); p2 /= p2.sum()
+                b2 = float(-np.log2(np.maximum(p2[ids], 1e-12)).mean())
+                y2 = np.zeros_like(p2); y2[ids] = 1.0 / len(ids); g2 = (two.eta * (y2 - p2)).astype(np.float32)
+                two.W[nz] += np.outer(cv, g2); two.b += g2
+                if len(sz): G[sz] += np.outer(sv, g2)
+                us = -np.log2(np.maximum(p2[ids], 1e-12))            # what it failed to expect, by how much
                 u = U / U.sum()
                 cs = (cv @ S[nz]).astype(np.float64); tot = cs.sum()
                 b = {"unigram": float(-np.log2(u[ids]).mean())}
@@ -29,6 +40,7 @@ def live_with_baselines(chats, vocab, alpha=0.5, lams=(0.5, 0.7, 0.9), bin_size=
                     p = l * cs[ids] / tot + (1 - l) * u[ids] if tot > 0 else u[ids]
                     b[f"counting_{l}"] = float(-np.log2(np.maximum(p, 1e-12)).mean())
                 b["organism"] = org.step(ctx, ids)
+                b["two_senses"] = b2
                 S[nz[:, None], ids[None, :]] += cv[:, None]
                 for k in keys: cur[k] += b[k]
                 cn += 1
@@ -40,6 +52,9 @@ def live_with_baselines(chats, vocab, alpha=0.5, lams=(0.5, 0.7, 0.9), bin_size=
                     cur = dict.fromkeys(keys, 0.0); cn = 0
             U[ids] += 1
             ctx *= alpha; ctx[ids] += (1 - alpha) / len(ids); ctx /= ctx.sum(); ctx[ctx < 1e-3] = 0
+            if us is not None and us.sum() > 0:
+                sur *= alpha; sur[ids] += (1 - alpha) * (us / us.sum()).astype(np.float32)
+                sur /= sur.sum(); sur[sur < 1e-3] = 0
     if cn:
         bins.append({"n": cn, **{k: cur[k] / cn for k in keys}})
     months = [{"month": k, "n": v["n"], **{x: v[x] / v["n"] for x in keys}} for k, v in sorted(month.items()) if v["n"]]
@@ -69,5 +84,11 @@ def baseline_verdict(curve):
     if first_bin < 0: verdict = "not a crossing: organism ahead from the first scored bin"
     elif last_q < 0: verdict = "pass"
     else: verdict = "kill: last quarter not below counting"
+    two = {}
+    if "two_senses" in bins[0]:   # experiments/two_senses_cf/PREREGISTRATION.md
+        ts = mean("two_senses", first, N) - mean("organism", first, N)
+        tq = mean("two_senses", int(0.75 * N), N) - mean("organism", int(0.75 * N), N)
+        two = {"two_senses_scored_gap": ts, "two_senses_last_quarter_gap": tq,
+               "two_senses_verdict": "pass" if ts < 0 and tq < 0 else "kill"}
     return {"predictions": N, "lam": lam, "first_bin_gap": first_bin, "last_quarter_gap": last_q,
-            "scored_gap": scored, "gaps": gaps, "verdict": verdict}
+            "scored_gap": scored, "gaps": gaps, "verdict": verdict, **two}
