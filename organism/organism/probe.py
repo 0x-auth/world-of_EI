@@ -51,9 +51,53 @@ def probe(chats, vocab, L, seed_thread, seed_time, cand_month, target_days, size
     best = min(tgt, key=lambda j: rmap[j]) if tgt else None
     passed = bool(best is not None and rmap[best] <= top and rmap[best] < rwrd[best])
     order = np.argsort(-lift)[:top]
-    return {"seed_part": {"thread": chats[parts[a][0]]["id"], "start": int(parts[a][1]), "day": first_day(a)},
+    tr = trail(chats, vocab, L, parts, Xn, Xs, Y, root, a, times, first_day)
+    return {"trail": tr,"seed_part": {"thread": chats[parts[a][0]]["id"], "start": int(parts[a][1]), "day": first_day(a)},
             "candidates": len(cand), "targets": rows,
             "best_target": rows[tgt.index(best)] if best is not None else None,
             "map_top": [{"day": day[j], "thread": chats[parts[cand[j]][0]]["id"], "start": int(parts[cand[j]][1]),
                          "word_rank": int(rwrd[j])} for j in order],
             "verdict": "pass" if passed else "fail"}
+
+
+def trail(chats, vocab, L, parts, Xn, Xs, Y, root, a, times, first_day, per_year=5, carry=6):
+    """How the probe moment travels forward: for each later year, the parts the map links to it most
+    strongly (the same lift as above, now against every later part, same thread allowed), with the
+    word pairs that carry each link. Dates, threads and vocabulary only, no message text."""
+    n = len(parts)
+    seed_t = min(t for t in times(a) if t)
+    later = [k for k in range(n) if k != a and (min((t for t in times(k) if t), default="") > seed_t)]
+    if not later:
+        return []
+    m0 = Xn[a] @ Y                                                    # the probe's map strength to every part
+    groups = {}
+    for k, r in enumerate(root): groups.setdefault(r, []).append(k)
+    ysum = Y.sum(1)
+    row = np.zeros(n, np.float64)
+    for r, ks in groups.items():                                      # usual strength against other threads
+        row[ks] = Xn[ks] @ (ysum - Y[:, ks].sum(1))
+    row /= max(n - min(len(v) for v in groups.values()), 1)
+    later = np.array(later)
+    lift = m0[later] / np.maximum(row[later], 1e-12)
+    base = float(np.median(lift))
+    words = Xs[later] @ Xs[a]
+    years = np.array([first_day(k)[:4] for k in later])
+    ta = np.flatnonzero(Xn[a] > 0)
+    seed_root = root[a]
+    out = []
+    for y in sorted(set(years)):
+        sel = np.flatnonzero(years == y)
+        rw = (-words[sel]).argsort().argsort() + 1
+        best = sel[np.argsort(-lift[sel])[:per_year]]
+        picks = []
+        for j in best:
+            k = int(later[j]); c = chats[parts[k][0]]
+            tb = np.flatnonzero(Xn[k] > 0); sub = L[np.ix_(ta, tb)]
+            pairs = [[vocab[ta[i]], vocab[tb[jj]]] for i, jj in
+                     zip(*np.unravel_index(np.argsort(-sub, axis=None)[:carry], sub.shape)) if sub[i, jj] > 0]
+            picks.append({"day": first_day(k), "thread": c["id"], "title": c["title"], "acct": c["acct"],
+                          "start": int(parts[k][1]), "same_thread": bool(root[k] == seed_root),
+                          "strength": float(lift[j] / max(base, 1e-12)),
+                          "word_rank": int(rw[list(sel).index(j)]), "of": int(len(sel)), "carried_by": pairs})
+        out.append({"year": y, "parts": int(len(sel)), "top": picks})
+    return out
