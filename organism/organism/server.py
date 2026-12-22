@@ -13,7 +13,7 @@ Stdlib only. One run at a time, in a background thread; the caller polls /status
 import io, json, os, threading, traceback, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import numpy as np
-from . import __version__, core, seed as seedmod
+from . import __version__, core, baseline as basemod, seed as seedmod
 
 STATE = {"events": [], "meta": {}, "seed_in": None, "seed_out": None, "state": "idle", "log": [],
          "error": None, "result": None}
@@ -23,6 +23,13 @@ LOCK = threading.Lock()
 def log(msg):
     STATE["log"].append(f"{datetime.datetime.now(datetime.timezone.utc).strftime('%H:%M:%S')} {msg}")
     STATE["log"] = STATE["log"][-200:]
+
+
+def _round(x):
+    if isinstance(x, float): return round(x, 5)
+    if isinstance(x, dict): return {k: _round(v) for k, v in x.items()}
+    if isinstance(x, list): return [_round(v) for v in x]
+    return x
 
 
 def run(p):
@@ -36,14 +43,28 @@ def run(p):
         log(f"vocabulary {len(vocab)}; left out {len(common)} common terms")
         struck = [tuple(x) for x in p.get("strikes", [])]
         born_f = born_b = None; kept = 0
-        if STATE["seed_in"] is not None:
+        baseline = bool(p.get("baseline"))
+        if baseline:
+            log("baseline mode: newborn, scored against counting and unigram")
+        elif STATE["seed_in"] is not None:
             path = "/tmp/seed_in.npz"; open(path, "wb").write(STATE["seed_in"])
             born_f, born_b, kept = seedmod.load(path, vocab, struck)
             log(f"carried seed: {kept}/{len(vocab)} words remembered")
         else:
             log("newborn (no seed)")
         alpha = p.get("alpha", 0.5)
-        org, n, b0, b1 = core.live(chats, vocab, alpha, born=born_f)
+        bl = None
+        if baseline:
+            org, curve = basemod.live_with_baselines(chats, vocab, alpha)
+            bl = _round({**curve, "verdict": basemod.baseline_verdict(curve)})
+            n = sum(b["n"] for b in curve["bins"])
+            b0 = curve["bins"][0]["organism"] if curve["bins"] else 0.0
+            b1 = curve["bins"][-1]["organism"] if curve["bins"] else 0.0
+            v = bl["verdict"]
+            log(f"baseline: {n} predictions, lam {v['lam']}, first gap {v['first_bin_gap']:+.4f}, "
+                f"last quarter {v['last_quarter_gap']:+.4f}: {v['verdict']}")
+        else:
+            org, n, b0, b1 = core.live(chats, vocab, alpha, born=born_f)
         log(f"forward: {n} predictions, surprise {b0:.2f} -> {b1:.2f} bits")
         org_b, nb, c0, c1 = core.live(chats, vocab, alpha, reverse=True, born=born_b)
         log(f"retrocausal: {nb} predictions, surprise {c0:.2f} -> {c1:.2f} bits")
@@ -57,7 +78,8 @@ def run(p):
         run_id = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         STATE["result"] = {"run": {"run_id": run_id, "threads": len(chats), "events": sum(len(c["msgs"]) for c in chats),
                                    "vocab": len(vocab), "bits_first": b0, "bits_last": b1, "retro_first": c0,
-                                   "retro_last": c1, "seed_kept": kept, "seeded": STATE["seed_in"] is not None,
+                                   "retro_last": c1, "seed_kept": kept,
+                                   "seeded": STATE["seed_in"] is not None and not baseline, "baseline": bl,
                                    "strikes_applied": applied, "params": {**{k: v for k, v in p.items() if k != "strikes"},
                                                                           "version": __version__}},
                            "links": links}
