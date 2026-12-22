@@ -11,12 +11,13 @@ def live_with_baselines(chats, vocab, alpha=0.5, lams=(0.5, 0.7, 0.9), bin_size=
     idx = {w: i for i, w in enumerate(vocab)}; V = len(vocab)
     org = Organism(V)
     two = Organism(V); G = np.zeros((V, V), np.float32)      # two senses: what was said (W) and what surprised it (G)
+    two_u = Organism(V); Gu = np.zeros((V, V), np.float32)   # control: same second channel, weights uniform, not surprise
     S = np.zeros((V, V), np.float32); U = np.full(V, 0.5, np.float64)
-    keys = ["organism", "unigram", "two_senses"] + [f"counting_{l}" for l in lams]
+    keys = ["organism", "unigram", "two_senses", "two_uniform"] + [f"counting_{l}" for l in lams]
     cur = dict.fromkeys(keys, 0.0); cn = 0; bins = []
     month = {}
     for c in chats:
-        ctx = np.zeros(V, np.float32); sur = np.zeros(V, np.float32)
+        ctx = np.zeros(V, np.float32); sur = np.zeros(V, np.float32); suru = np.zeros(V, np.float32)
         for t, _, text in c["msgs"]:
             ids = np.array(sorted(idx[w] for w in tokens(text) if w in idx), dtype=np.int64)
             if len(ids) == 0:
@@ -33,6 +34,13 @@ def live_with_baselines(chats, vocab, alpha=0.5, lams=(0.5, 0.7, 0.9), bin_size=
                 two.W[nz] += np.outer(cv, g2); two.b += g2
                 if len(sz): G[sz] += np.outer(sv, g2)
                 us = -np.log2(np.maximum(p2[ids], 1e-12))            # what it failed to expect, by how much
+                uz = np.flatnonzero(suru); uv = suru[uz]                # control: identical, except its trace weights terms uniformly
+                z = two_u.b + cv @ two_u.W[nz] + (uv @ Gu[uz] if len(uz) else 0); z = z - z.max()
+                p3 = np.exp(z); p3 /= p3.sum()
+                b3 = float(-np.log2(np.maximum(p3[ids], 1e-12)).mean())
+                g3 = (two_u.eta * (y2 - p3)).astype(np.float32)
+                two_u.W[nz] += np.outer(cv, g3); two_u.b += g3
+                if len(uz): Gu[uz] += np.outer(uv, g3)
                 u = U / U.sum()
                 cs = (cv @ S[nz]).astype(np.float64); tot = cs.sum()
                 b = {"unigram": float(-np.log2(u[ids]).mean())}
@@ -41,6 +49,7 @@ def live_with_baselines(chats, vocab, alpha=0.5, lams=(0.5, 0.7, 0.9), bin_size=
                     b[f"counting_{l}"] = float(-np.log2(np.maximum(p, 1e-12)).mean())
                 b["organism"] = org.step(ctx, ids)
                 b["two_senses"] = b2
+                b["two_uniform"] = b3
                 S[nz[:, None], ids[None, :]] += cv[:, None]
                 for k in keys: cur[k] += b[k]
                 cn += 1
@@ -55,6 +64,8 @@ def live_with_baselines(chats, vocab, alpha=0.5, lams=(0.5, 0.7, 0.9), bin_size=
             if us is not None and us.sum() > 0:
                 sur *= alpha; sur[ids] += (1 - alpha) * (us / us.sum()).astype(np.float32)
                 sur /= sur.sum(); sur[sur < 1e-3] = 0
+                suru *= alpha; suru[ids] += (1 - alpha) / len(ids)
+                suru /= suru.sum(); suru[suru < 1e-3] = 0
     if cn:
         bins.append({"n": cn, **{k: cur[k] / cn for k in keys}})
     months = [{"month": k, "n": v["n"], **{x: v[x] / v["n"] for x in keys}} for k, v in sorted(month.items()) if v["n"]]
@@ -90,5 +101,10 @@ def baseline_verdict(curve):
         tq = mean("two_senses", int(0.75 * N), N) - mean("organism", int(0.75 * N), N)
         two = {"two_senses_scored_gap": ts, "two_senses_last_quarter_gap": tq,
                "two_senses_verdict": "pass" if ts < 0 and tq < 0 else "kill"}
+    if "two_uniform" in bins[0]:  # experiments/two_senses_control_cf/PREREGISTRATION.md
+        cs_ = mean("two_senses", first, N) - mean("two_uniform", first, N)
+        cq_ = mean("two_senses", int(0.75 * N), N) - mean("two_uniform", int(0.75 * N), N)
+        two.update({"surprise_vs_uniform_scored_gap": cs_, "surprise_vs_uniform_last_quarter_gap": cq_,
+                    "surprise_vs_uniform_verdict": "pass" if cs_ < 0 and cq_ < 0 else "kill"})
     return {"predictions": N, "lam": lam, "first_bin_gap": first_bin, "last_quarter_gap": last_q,
             "scored_gap": scored, "gaps": gaps, "verdict": verdict, **two}
