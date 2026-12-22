@@ -159,7 +159,10 @@ export class Organism extends DurableObject<Env> {
       if (obj) await this.container("/seed", { method: "PUT", body: obj.body, headers: { "content-length": String(obj.size) } });
     }
     const strikes = (await this.env.DB.prepare("SELECT term_a, term_b FROM organism_strikes").raw()) as [string, string][];
-    await this.post("/run", { ...RUN_PARAMS, strikes, baseline });
+    // a sealed-pair probe's settings live in D1 (organism_control key 'probe'), never in this repo
+    const pr = await this.env.DB.prepare("SELECT value FROM organism_control WHERE key = 'probe'").first<{ value: string }>();
+    const probe = baseline && pr ? JSON.parse(pr.value) : undefined;
+    await this.post("/run", { ...RUN_PARAMS, strikes, baseline, probe });
     j.phase = "run"; j.runStarted = Date.now(); await this.save(j);
     await this.ctx.storage.setAlarm(Date.now() + 30_000);
   }
@@ -190,7 +193,7 @@ export class Organism extends DurableObject<Env> {
       id, now(), run.threads, run.events, run.vocab, run.bits_first, run.bits_last, run.retro_first, run.retro_last,
       run.seeded ? SEED_LATEST : null, `seed/${id}.npz`, run.strikes_applied,
       JSON.stringify({ ...run.params, max_row: j.maxRow, reason: j.reason, seed_kept: run.seed_kept, seed_bytes: size || bytes.byteLength,
-                       baseline: run.baseline ?? undefined })).run();
+                       baseline: run.baseline ?? undefined, probe: run.probe ?? undefined })).run();
     const ins = db.prepare(`INSERT INTO organism_links (run_id, rank, thread_a, thread_b, acct_a, acct_b, title_a, title_b,
                             map, words, hidden, carried_by, msgs_a, msgs_b) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)`);
     const stmts = res.links.map((l, i) => ins.bind(id, i + 1, l.a, l.b, l.a_acct, l.b_acct, l.a_title, l.b_title, l.map, l.words,

@@ -13,7 +13,7 @@ Stdlib only. One run at a time, in a background thread; the caller polls /status
 import io, json, os, threading, traceback, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import numpy as np
-from . import __version__, core, baseline as basemod, seed as seedmod
+from . import __version__, core, baseline as basemod, probe as probemod, seed as seedmod
 
 STATE = {"events": [], "meta": {}, "seed_in": None, "seed_out": None, "state": "idle", "log": [],
          "error": None, "result": None}
@@ -74,13 +74,17 @@ def run(p):
         links = (core.part_links(chats, vocab, L, size=parts, top=top, min_msgs=mm) if parts
                  else core.chat_links(chats, vocab, L, top=top, min_msgs=mm))
         log(f"{len(links)} links")
+        pr = None
+        if p.get("probe"):
+            pr = _round(probemod.probe(chats, vocab, L, **p["probe"]))
+            log(f"probe: {pr.get('verdict', pr.get('error'))}")
         buf = io.BytesIO(); seedmod.save(buf, vocab, org, org_b); STATE["seed_out"] = buf.getvalue()
         run_id = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         STATE["result"] = {"run": {"run_id": run_id, "threads": len(chats), "events": sum(len(c["msgs"]) for c in chats),
                                    "vocab": len(vocab), "bits_first": b0, "bits_last": b1, "retro_first": c0,
                                    "retro_last": c1, "seed_kept": kept,
-                                   "seeded": STATE["seed_in"] is not None and not baseline, "baseline": bl,
-                                   "strikes_applied": applied, "params": {**{k: v for k, v in p.items() if k != "strikes"},
+                                   "seeded": STATE["seed_in"] is not None and not baseline, "baseline": bl, "probe": pr,
+                                   "strikes_applied": applied, "params": {**{k: v for k, v in p.items() if k not in ("strikes", "probe")},
                                                                           "version": __version__}},
                            "links": links}
         STATE["state"] = "done"; log("done")
