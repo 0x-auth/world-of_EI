@@ -78,6 +78,8 @@ Exploring vs cycling: past gain p = 2.3e-3 and 2.9e-3; self-model change p = 3.9
 - **Only exploring runs still use their past.** Older states remove about a quarter of the remaining error, and the self-model is still being written.
 - So, in this toy: **memory stays alive only while the trace is still being written.** Settled runs are excluded (no movement to predict). n = 13 and 21: correlation, not cause.
 
+**The lossless limit (27 Dec 2026, `self.py`, kept private).** A self whose state is one fraction, moved out (μ + 1) or in (μ / (1 + μ)) by its own outcome, needs no stored past: the present names the move that made it, so the whole past is rebuilt exactly, and the age is read off the state. Here the squeeze is total and nothing is lost. The same pattern holds as above: once it locks into a cycle (near φ), the present alone predicts the next move, and the only new writing happens where two successive states can no longer be told apart (the float tie, first at age 46). Notes: `notes/claude/2026-12-27-account-1.md`.
+
 ---
 
 ## 2. Knowledge
